@@ -15,6 +15,9 @@ create table if not exists public.media_items (
 
 alter table public.media_items enable row level security;
 
+grant usage on schema public to anon;
+grant select, insert, delete on public.media_items to anon;
+
 drop policy if exists "Public can read media" on public.media_items;
 create policy "Public can read media"
 on public.media_items
