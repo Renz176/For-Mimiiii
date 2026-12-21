@@ -176,14 +176,15 @@ const photoUpload = document.querySelector("#photo-upload");
 const photoForm = document.querySelector("#photo-form");
 const photoGrid = document.querySelector("#photo-grid");
 const emptyAlbum = document.querySelector("#empty-album");
-let pendingPhoto = null;
+let pendingPhotos = [];
 
 photoUpload.addEventListener("change", async (event) => {
-  const file = event.target.files[0];
-  if (!file) return;
+  const files = Array.from(event.target.files);
+  if (!files.length) return;
+  pendingPhotos = [];
   try {
-    pendingPhoto = await compressImage(file);
-    document.querySelector("#photo-caption").value = file.name.replace(/\.[^.]+$/, "").replace(/[-_]/g, " ");
+    pendingPhotos = await Promise.all(files.map(compressImage));
+    document.querySelector("#photo-caption").value = files[0].name.replace(/\.[^.]+$/, "").replace(/[-_]/g, " ");
     document.querySelector("#photo-date").value = new Date().toISOString().slice(0, 10);
     photoForm.hidden = false;
     document.querySelector("#photo-caption").focus();
@@ -195,7 +196,7 @@ photoUpload.addEventListener("change", async (event) => {
 
 photoForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!pendingPhoto) return;
+  if (!pendingPhotos.length) return;
   const submitButton = photoForm.querySelector('[type="submit"]');
   submitButton.disabled = true;
 
@@ -206,34 +207,37 @@ photoForm.addEventListener("submit", async (event) => {
 
   try {
     if (supabaseClient) {
-      const compressedBlob = await (await fetch(pendingPhoto)).blob();
-      const file = new File([compressedBlob], "photo.jpg", { type: "image/jpeg" });
-      const data = await saveRemoteMedia(file, "photos", {
-        type: "photo",
-        caption: photo.caption,
-        date: photo.date
-      });
-
-      photos.unshift({
-        id: data.id,
-        src: data.public_url,
-        caption: data.caption,
-        date: data.date,
-        storagePath: data.storage_path,
-        isRemote: true
-      });
+      const savedPhotos = await Promise.all(pendingPhotos.map(async (pendingPhoto) => {
+        const compressedBlob = await (await fetch(pendingPhoto)).blob();
+        const file = new File([compressedBlob], "photo.jpg", { type: "image/jpeg" });
+        const data = await saveRemoteMedia(file, "photos", {
+          type: "photo",
+          caption: photo.caption,
+          date: photo.date
+        });
+        return {
+          id: data.id,
+          src: data.public_url,
+          caption: data.caption,
+          date: data.date,
+          storagePath: data.storage_path,
+          isRemote: true
+        };
+      }));
+      photos.unshift(...savedPhotos);
     } else {
-      photos.unshift({
-        id: Date.now(),
+      const localPhotos = pendingPhotos.map((pendingPhoto, index) => ({
+        id: Date.now() + index,
         src: pendingPhoto,
         caption: photo.caption,
         date: photo.date
-      });
+      }));
+      photos.unshift(...localPhotos);
       save(storage.photos, photos);
       alert("Supabase is unavailable. This photograph was saved on this device instead.");
     }
 
-    pendingPhoto = null;
+    pendingPhotos = [];
     photoForm.hidden = true;
     photoForm.reset();
     renderPhotos();
